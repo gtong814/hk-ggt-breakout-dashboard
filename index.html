@@ -65,7 +65,7 @@
         placeholder="搜尋代碼或股票名稱 (例如: 9880 或 騰訊)..."
         class="w-full md:w-80 bg-slate-900 border border-slate-700 rounded-lg px-4 py-2 text-sm text-white focus:outline-none focus:border-emerald-500"
       />
-      <span class="text-xs text-slate-400 hidden md:inline">點擊表頭可排序 ｜ 點擊代碼開啟 TradingView</span>
+      <span class="text-xs text-slate-400 hidden md:inline">點擊表頭可排序 ｜ 點擊代碼彈出內嵌 TradingView K 線圖</span>
     </div>
 
     <!-- 數據表格 -->
@@ -92,8 +92,41 @@
     </div>
   </div>
 
+  <!-- 內嵌 TradingView K 線圖彈窗 (Modal) -->
+  <div id="chart-modal" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 md:p-6" onclick="closeChartModal(event)">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-6xl h-[88vh] flex flex-col overflow-hidden shadow-2xl" onclick="event.stopPropagation()">
+      <!-- 彈窗頂部資訊與切換列 -->
+      <div class="flex flex-wrap justify-between items-center gap-3 px-4 py-3 bg-slate-950 border-b border-slate-800">
+        <div class="flex items-center gap-3">
+          <span id="modal-ticker" class="font-mono text-lg font-bold text-sky-400">0700.HK</span>
+          <span id="modal-name" class="text-base font-semibold text-white">騰訊控股</span>
+          <span id="modal-metrics" class="hidden sm:inline-block text-xs bg-slate-800 text-slate-300 px-2.5 py-1 rounded-md font-mono"></span>
+        </div>
+        <div class="flex items-center gap-2">
+          <button onclick="navigateStock(-1)" class="bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs px-3 py-1.5 rounded-lg border border-slate-700 transition">
+            ← 上一檔
+          </button>
+          <button onclick="navigateStock(1)" class="bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs px-3 py-1.5 rounded-lg border border-slate-700 transition">
+            下一檔 →
+          </button>
+          <a id="modal-tv-link" href="#" target="_blank" class="bg-sky-600/20 hover:bg-sky-600/30 text-sky-400 text-xs px-3 py-1.5 rounded-lg border border-sky-500/30 transition">
+            完整網頁開啟 ↗
+          </a>
+          <button onclick="forceCloseModal()" class="bg-slate-800 hover:bg-red-600/80 text-slate-300 hover:text-white text-sm font-bold px-3 py-1 rounded-lg transition ml-1" title="按 ESC 關閉">
+            ✕
+          </button>
+        </div>
+      </div>
+
+      <!-- TradingView 圖表容器 -->
+      <div id="tv-widget-container" class="flex-1 w-full bg-slate-950"></div>
+    </div>
+  </div>
+
   <script>
     let allStocks = [];
+    let displayedStocks = [];
+    let currentIndex = -1;
     let currentSort = { key: 'rvol', asc: false };
 
     async function loadData() {
@@ -101,6 +134,7 @@
         const res = await fetch('data.json?t=' + Date.now());
         const data = await res.json();
         allStocks = data.stocks || [];
+        displayedStocks = [...allStocks];
 
         document.getElementById('update-time').textContent = '更新時間：' + data.updated_at;
         document.getElementById('stat-matched').textContent = data.matched_count + ' 檔';
@@ -116,7 +150,7 @@
           document.getElementById('stat-max-rs').textContent = '-';
         }
 
-        renderTable(allStocks);
+        renderTable(displayedStocks);
       } catch (err) {
         document.getElementById('table-body').innerHTML =
           '<tr><td colspan="10" class="p-8 text-center text-red-400">尚未找到 data.json，請先執行一次 GitHub Actions 工作流。</td></tr>';
@@ -130,16 +164,16 @@
         return;
       }
 
-      tbody.innerHTML = list.map(s => {
-        const tvSymbol = 'HKEX:' + parseInt(s.ticker.replace('.HK', ''), 10);
+      tbody.innerHTML = list.map((s, idx) => {
         const pctClass = s.pct_change >= 0 ? 'up' : 'down';
         const pctPrefix = s.pct_change >= 0 ? '+' : '';
         return `
           <tr class="hover:bg-slate-800/50 transition">
             <td class="p-3.5 font-mono font-semibold">
-              <a href="https://www.tradingview.com/chart/?symbol=${tvSymbol}" target="_blank" class="text-sky-400 hover:underline">
-                ${s.ticker}
-              </a>
+              <button onclick="openChartModal(${idx})" class="text-sky-400 hover:text-sky-300 hover:underline flex items-center gap-1.5 cursor-pointer">
+                <span>${s.ticker}</span>
+                <span class="text-[10px] bg-sky-500/10 text-sky-400 border border-sky-500/30 px-1.5 py-0.5 rounded">K線</span>
+              </button>
             </td>
             <td class="p-3.5 font-medium text-white">${s.name}</td>
             <td class="p-3.5 text-right font-mono">${s.price.toFixed(2)}</td>
@@ -155,12 +189,122 @@
       }).join('');
     }
 
+    function openChartModal(index) {
+      if (index < 0 || index >= displayedStocks.length) return;
+      currentIndex = index;
+      const stock = displayedStocks[index];
+      const tvSymbol = 'HKEX:' + parseInt(stock.ticker.replace('.HK', ''), 10);
+
+      // 更新彈窗頂部文字與數據
+      document.getElementById('modal-ticker').textContent = stock.ticker;
+      document.getElementById('modal-name').textContent = stock.name;
+      const pctSign = stock.pct_change >= 0 ? '+' : '';
+      document.getElementById('modal-metrics').textContent =
+        `現價: ${stock.price.toFixed(2)} (${pctSign}${stock.pct_change.toFixed(2)}%) | 量比: ${stock.rvol.toFixed(2)}x | RS: +${stock.mansfield_rs.toFixed(2)}`;
+      document.getElementById('modal-tv-link').href = `https://www.tradingview.com/chart/?symbol=${tvSymbol}`;
+
+      // 顯示彈窗
+      document.getElementById('chart-modal').classList.remove('hidden');
+      document.body.style.overflow = 'hidden';
+
+      // 動態注入 TradingView Advanced Chart Widget (含 50/150/200 MA 與 MACD，綠升紅跌)
+      const container = document.getElementById('tv-widget-container');
+      container.innerHTML = '';
+
+      const widgetWrapper = document.createElement('div');
+      widgetWrapper.className = 'tradingview-widget-container';
+      widgetWrapper.style.height = '100%';
+      widgetWrapper.style.width = '100%';
+
+      const widgetDiv = document.createElement('div');
+      widgetDiv.className = 'tradingview-widget-container__widget';
+      widgetDiv.style.height = '100%';
+      widgetDiv.style.width = '100%';
+
+      const script = document.createElement('script');
+      script.type = 'text/javascript';
+      script.src = 'https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js';
+      script.async = true;
+      script.textContent = JSON.stringify({
+        autosize: true,
+        symbol: tvSymbol,
+        interval: "D",
+        timezone: "Asia/Hong_Kong",
+        theme: "dark",
+        style: "1",
+        locale: "zh_TW",
+        enable_publishing: false,
+        allow_symbol_change: true,
+        hide_top_toolbar: false,
+        hide_legend: false,
+        save_image: false,
+        calendar: false,
+        support_host: "https://www.tradingview.com",
+        overrides: {
+          "mainSeriesProperties.candleStyle.upColor": "#10b981",
+          "mainSeriesProperties.candleStyle.downColor": "#ef4444",
+          "mainSeriesProperties.candleStyle.borderUpColor": "#10b981",
+          "mainSeriesProperties.candleStyle.borderDownColor": "#ef4444",
+          "mainSeriesProperties.candleStyle.wickUpColor": "#10b981",
+          "mainSeriesProperties.candleStyle.wickDownColor": "#ef4444"
+        },
+        studies: [
+          {
+            id: "MASimple@tv-basicstudies",
+            inputs: { length: 50 }
+          },
+          {
+            id: "MASimple@tv-basicstudies",
+            inputs: { length: 150 }
+          },
+          {
+            id: "MASimple@tv-basicstudies",
+            inputs: { length: 200 }
+          },
+          {
+            id: "MACD@tv-basicstudies"
+          }
+        ]
+      });
+
+      widgetWrapper.appendChild(widgetDiv);
+      widgetWrapper.appendChild(script);
+      container.appendChild(widgetWrapper);
+    }
+
+    function navigateStock(delta) {
+      if (!displayedStocks.length) return;
+      const nextIdx = (currentIndex + delta + displayedStocks.length) % displayedStocks.length;
+      openChartModal(nextIdx);
+    }
+
+    function closeChartModal(event) {
+      if (event.target.id === 'chart-modal') {
+        forceCloseModal();
+      }
+    }
+
+    function forceCloseModal() {
+      document.getElementById('chart-modal').classList.add('hidden');
+      document.getElementById('tv-widget-container').innerHTML = '';
+      document.body.style.overflow = '';
+    }
+
+    // 支援鍵盤 ESC 關閉彈窗、左右方向鍵切換股票
+    document.addEventListener('keydown', (e) => {
+      const modal = document.getElementById('chart-modal');
+      if (modal.classList.contains('hidden')) return;
+      if (e.key === 'Escape') forceCloseModal();
+      if (e.key === 'ArrowLeft') navigateStock(-1);
+      if (e.key === 'ArrowRight') navigateStock(1);
+    });
+
     function filterTable() {
       const q = document.getElementById('search-input').value.trim().toLowerCase();
-      const filtered = allStocks.filter(s =>
+      displayedStocks = allStocks.filter(s =>
         s.ticker.toLowerCase().includes(q) || s.name.toLowerCase().includes(q)
       );
-      renderTable(filtered);
+      renderTable(displayedStocks);
     }
 
     function sortBy(key) {
