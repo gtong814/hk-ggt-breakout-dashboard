@@ -1,213 +1,743 @@
 <!DOCTYPE html>
-<html lang="zh-Hant">
+<html lang="zh-Hant" class="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>港股通 Stage 2 爆發起點監控看板</title>
+  <!-- 載入 Inter 字體與 Tailwind CSS -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com"></script>
+  <!-- 載入 SheetJS 用於匯出 Excel (.xlsx) -->
   <script src="https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', '"PingFang TC"', '"Microsoft JhengHei"', 'sans-serif'],
+          },
+          colors: {
+            up: '#10b981',   /* 國際綠升 */
+            down: '#ef4444', /* 國際紅跌 */
+          }
+        }
+      }
+    };
+  </script>
   <style>
-    body { background-color: #0f172a; color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-    .up { color: #10b981; }    /* 國際綠升 */
-    .down { color: #ef4444; }  /* 國際紅跌 */
-    th { cursor: pointer; user-select: none; }
-    th:hover { background-color: #1e293b; }
+    body {
+      background-color: #0f172a;
+      color: #f8fafc;
+    }
+    /* 自訂捲軸樣式以配合深色金融主題 */
+    ::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #0f172a;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #334155;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #475569;
+    }
   </style>
 </head>
-<body class="p-4 md:p-8">
+<body class="min-h-screen bg-[#0f172a] text-slate-100 antialiased p-4 md:p-8">
   <div class="max-w-7xl mx-auto">
-    <!-- 頂部標題與操作列 -->
-    <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6 border-b border-slate-800 pb-5">
+
+    <!-- ==================== 1. 頂部標題與操作列 ==================== -->
+    <header class="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 mb-6 border-b border-slate-800 pb-6">
       <div>
-        <h1 class="text-2xl md:text-3xl font-bold text-white tracking-tight">
-          港股通 Stage 2 爆發起點監控
-        </h1>
-        <p class="text-slate-400 text-sm mt-1">
-          濾網：Weinstein Stage 2 (50&gt;150&gt;200MA) + 突破60日高點 + Mansfield RS&gt;0 + 量比≥2.5 + MACD零軸上
+        <div class="flex flex-wrap items-center gap-3">
+          <h1 class="text-2xl md:text-3xl font-bold text-white tracking-tight">
+            港股通 Stage 2 爆發起點監控看板
+          </h1>
+          <span id="data-source-badge" class="text-xs font-medium bg-amber-500/15 text-amber-300 border border-amber-500/30 px-2.5 py-1 rounded-full">
+            載入中...
+          </span>
+        </div>
+        <p class="text-slate-400 text-xs md:text-sm mt-2 leading-relaxed">
+          濾網條件：Weinstein Stage 2 (50&gt;150&gt;200MA) + 突破60日高點 + Mansfield RS&gt;0 + 量比≥2.5 + MACD零軸上
         </p>
       </div>
-      <div class="flex items-center gap-3">
-        <span id="update-time" class="text-xs bg-slate-800 text-slate-300 px-3 py-1.5 rounded-full border border-slate-700">
-          載入數據中...
+
+      <div class="flex flex-wrap items-center gap-2.5 w-full lg:w-auto">
+        <span id="update-time" class="text-xs bg-slate-900 text-slate-300 px-3 py-2 rounded-xl border border-slate-800 font-mono">
+          更新時間：--
         </span>
-        <button onclick="exportExcel()" class="bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium px-4 py-1.5 rounded-lg transition">
-          匯出 Excel
+        <button
+          onclick="openAddModal()"
+          class="bg-sky-600 hover:bg-sky-500 active:scale-[0.98] text-white text-sm font-medium px-4 py-2 rounded-xl transition shadow-lg shadow-sky-900/20 flex items-center gap-1.5 cursor-pointer"
+        >
+          <span>+ 新增港股通標的</span>
+        </button>
+        <button
+          onclick="exportExcel()"
+          class="bg-emerald-600 hover:bg-emerald-500 active:scale-[0.98] text-white text-sm font-medium px-4 py-2 rounded-xl transition shadow-lg shadow-emerald-900/20 flex items-center gap-1.5 cursor-pointer"
+        >
+          <span>匯出 Excel</span>
         </button>
       </div>
+    </header>
+
+    <!-- ==================== 2. 摘要統計卡片 ==================== -->
+    <section class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+      <div class="bg-slate-900/90 border border-slate-800 p-4 md:p-5 rounded-2xl shadow-lg">
+        <div class="text-slate-400 text-xs font-medium">符合條件標的數</div>
+        <div class="flex items-baseline gap-2 mt-1.5">
+          <div id="stat-matched" class="text-2xl md:text-3xl font-bold text-[#10b981] font-mono">-</div>
+          <span id="stat-filtered-hint" class="text-xs text-slate-500 hidden"></span>
+        </div>
+      </div>
+
+      <div class="bg-slate-900/90 border border-slate-800 p-4 md:p-5 rounded-2xl shadow-lg">
+        <div class="text-slate-400 text-xs font-medium">活躍港股通掃描數</div>
+        <div id="stat-scanned" class="text-2xl md:text-3xl font-bold text-white mt-1.5 font-mono">-</div>
+      </div>
+
+      <div class="bg-slate-900/90 border border-slate-800 p-4 md:p-5 rounded-2xl shadow-lg">
+        <div class="text-slate-400 text-xs font-medium">最高量比 (RVOL)</div>
+        <div class="flex items-baseline gap-2 mt-1.5">
+          <div id="stat-max-rvol" class="text-2xl md:text-3xl font-bold text-sky-400 font-mono">-</div>
+          <span id="stat-max-rvol-name" class="text-xs text-slate-400 truncate"></span>
+        </div>
+      </div>
+
+      <div class="bg-slate-900/90 border border-slate-800 p-4 md:p-5 rounded-2xl shadow-lg">
+        <div class="text-slate-400 text-xs font-medium">最強 Mansfield RS</div>
+        <div class="flex items-baseline gap-2 mt-1.5">
+          <div id="stat-max-rs" class="text-2xl md:text-3xl font-bold text-amber-400 font-mono">-</div>
+          <span id="stat-max-rs-name" class="text-xs text-slate-400 truncate"></span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 3. 搜尋欄與板塊快速篩選 ==================== -->
+    <section class="flex flex-col lg:flex-row justify-between items-stretch lg:items-center gap-4 mb-5">
+      <!-- 板塊快速篩選標籤 -->
+      <div id="sector-filters" class="flex flex-wrap items-center gap-2">
+        <!-- 由 JS 動態生成板塊按鈕 -->
+      </div>
+
+      <!-- 搜尋框 -->
+      <div class="relative w-full lg:w-80">
+        <input
+          type="text"
+          id="search-input"
+          oninput="applyFilters()"
+          placeholder="搜尋代碼、名稱或板塊 (如 9880 / 騰訊)..."
+          class="w-full bg-slate-900 border border-slate-700/80 rounded-xl pl-4 pr-9 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500/40 transition"
+        />
+        <button
+          id="clear-search-btn"
+          onclick="clearSearch()"
+          class="hidden absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-xs px-1.5 py-0.5 rounded-md cursor-pointer"
+          title="清除搜尋"
+        >
+          ✕
+        </button>
+      </div>
+    </section>
+
+    <!-- 提示列 -->
+    <div class="flex flex-wrap justify-between items-center text-xs text-slate-400 mb-3 px-1 gap-2">
+      <span>點擊任意表頭可切換升降冪排序 ｜ 點擊代碼或「K線」按鈕開啟 TradingView 圖表</span>
+      <span class="flex items-center gap-3">
+        <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-[#10b981]"></span> 國際綠升</span>
+        <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-[#ef4444]"></span> 國際紅跌</span>
+      </span>
     </div>
 
-    <!-- 摘要統計卡片 -->
-    <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-      <div class="bg-slate-900 border border-slate-800 p-4 rounded-xl">
-        <div class="text-slate-400 text-xs">符合條件標的</div>
-        <div id="stat-matched" class="text-2xl font-bold text-emerald-400 mt-1">-</div>
+    <!-- ==================== 4. 數據表格 ==================== -->
+    <main class="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-2xl">
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse text-sm whitespace-nowrap">
+          <thead>
+            <tr class="border-b border-slate-800 text-slate-300 bg-slate-950/70 text-xs uppercase tracking-wider">
+              <th class="p-3.5 cursor-pointer select-none hover:bg-slate-800/80 transition" onclick="sortBy('ticker')">
+                代碼 <span class="sort-icon text-slate-500 ml-0.5" data-key="ticker">↕</span>
+              </th>
+              <th class="p-3.5 cursor-pointer select-none hover:bg-slate-800/80 transition" onclick="sortBy('name')">
+                名稱 <span class="sort-icon text-slate-500 ml-0.5" data-key="name">↕</span>
+              </th>
+              <th class="p-3.5 cursor-pointer select-none hover:bg-slate-800/80 transition" onclick="sortBy('sector')">
+                所屬板塊 <span class="sort-icon text-slate-500 ml-0.5" data-key="sector">↕</span>
+              </th>
+              <th class="p-3.5 text-right cursor-pointer select-none hover:bg-slate-800/80 transition" onclick="sortBy('price')">
+                現價 (HK$) <span class="sort-icon text-slate-500 ml-0.5" data-key="price">↕</span>
+              </th>
+              <th class="p-3.5 text-right cursor-pointer select-none hover:bg-slate-800/80 transition" onclick="sortBy('pct_change')">
+                漲跌幅 <span class="sort-icon text-slate-500 ml-0.5" data-key="pct_change">↕</span>
+              </th>
+              <th class="p-3.5 text-right cursor-pointer select-none hover:bg-slate-800/80 transition" onclick="sortBy('rvol')">
+                量比 (RVOL) <span class="sort-icon text-emerald-400 ml-0.5" data-key="rvol">↓</span>
+              </th>
+              <th class="p-3.5 text-right cursor-pointer select-none hover:bg-slate-800/80 transition" onclick="sortBy('turnover_m')">
+                成交額 (百萬) <span class="sort-icon text-slate-500 ml-0.5" data-key="turnover_m">↕</span>
+              </th>
+              <th class="p-3.5 text-right cursor-pointer select-none hover:bg-slate-800/80 transition" onclick="sortBy('mansfield_rs')">
+                Mansfield RS <span class="sort-icon text-slate-500 ml-0.5" data-key="mansfield_rs">↕</span>
+              </th>
+              <th class="p-3.5 text-right cursor-pointer select-none hover:bg-slate-800/80 transition" onclick="sortBy('bias_ma50')">
+                50MA乖離 <span class="sort-icon text-slate-500 ml-0.5" data-key="bias_ma50">↕</span>
+              </th>
+              <th class="p-3.5 text-right cursor-pointer select-none hover:bg-slate-800/80 transition" onclick="sortBy('high_60d')">
+                突破60日高點 <span class="sort-icon text-slate-500 ml-0.5" data-key="high_60d">↕</span>
+              </th>
+              <th class="p-3.5 text-right cursor-pointer select-none hover:bg-slate-800/80 transition" onclick="sortBy('ma50')">
+                50日線 <span class="sort-icon text-slate-500 ml-0.5" data-key="ma50">↕</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody id="table-body" class="divide-y divide-slate-800/70">
+            <tr>
+              <td colspan="11" class="p-10 text-center text-slate-400">正在載入港股通 Stage 2 掃描數據...</td>
+            </tr>
+          </tbody>
+        </table>
       </div>
-      <div class="bg-slate-900 border border-slate-800 p-4 rounded-xl">
-        <div class="text-slate-400 text-xs">活躍港股通掃描數</div>
-        <div id="stat-scanned" class="text-2xl font-bold text-white mt-1">-</div>
-      </div>
-      <div class="bg-slate-900 border border-slate-800 p-4 rounded-xl">
-        <div class="text-slate-400 text-xs">最高量比 (RVOL)</div>
-        <div id="stat-max-rvol" class="text-2xl font-bold text-sky-400 mt-1">-</div>
-      </div>
-      <div class="bg-slate-900 border border-slate-800 p-4 rounded-xl">
-        <div class="text-slate-400 text-xs">最強 Mansfield RS</div>
-        <div id="stat-max-rs" class="text-2xl font-bold text-amber-400 mt-1">-</div>
-      </div>
-    </div>
+    </main>
 
-    <!-- 搜尋過濾欄 -->
-    <div class="mb-4 flex justify-between items-center">
-      <input
-        type="text"
-        id="search-input"
-        oninput="filterTable()"
-        placeholder="搜尋代碼或股票名稱 (例如: 9880 或 騰訊)..."
-        class="w-full md:w-80 bg-slate-900 border border-slate-700 rounded-lg px-4 py-2 text-sm text-white focus:outline-none focus:border-emerald-500"
-      />
-      <span class="text-xs text-slate-400 hidden md:inline">點擊表頭可排序 ｜ 點擊代碼彈出內嵌 TradingView K 線圖</span>
-    </div>
-
-    <!-- 數據表格 -->
-    <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-x-auto shadow-xl">
-      <table class="w-full text-left border-collapse text-sm">
-        <thead>
-          <tr class="border-b border-slate-800 text-slate-300 bg-slate-950/60">
-            <th class="p-3.5" onclick="sortBy('ticker')">代碼 ↕</th>
-            <th class="p-3.5" onclick="sortBy('name')">名稱 ↕</th>
-            <th class="p-3.5 text-right" onclick="sortBy('price')">現價 (HK$) ↕</th>
-            <th class="p-3.5 text-right" onclick="sortBy('pct_change')">漲跌幅 ↕</th>
-            <th class="p-3.5 text-right" onclick="sortBy('rvol')">量比 (RVOL) ↕</th>
-            <th class="p-3.5 text-right" onclick="sortBy('turnover_m')">成交額 (百萬) ↕</th>
-            <th class="p-3.5 text-right" onclick="sortBy('mansfield_rs')">Mansfield RS ↕</th>
-            <th class="p-3.5 text-right" onclick="sortBy('bias_ma50')">50MA乖離 ↕</th>
-            <th class="p-3.5 text-right" onclick="sortBy('high_60d')">突破60日高點 ↕</th>
-            <th class="p-3.5 text-right" onclick="sortBy('ma50')">50日線 ↕</th>
-          </tr>
-        </thead>
-        <tbody id="table-body" class="divide-y divide-slate-800/70">
-          <tr><td colspan="10" class="p-8 text-center text-slate-500">正在讀取最新掃描結果...</td></tr>
-        </tbody>
-      </table>
-    </div>
+    <footer class="mt-6 text-center text-xs text-slate-500">
+      免責聲明：本看板僅供技術分析與選股濾網教學研究之用，不構成任何投資建議。
+    </footer>
   </div>
 
-  <!-- 內嵌 TradingView K 線圖彈窗 (Modal) -->
-  <div id="chart-modal" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 md:p-6" onclick="closeChartModal(event)">
-    <div class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-6xl h-[88vh] flex flex-col overflow-hidden shadow-2xl" onclick="event.stopPropagation()">
+  <!-- ==================== 5. 內嵌 TradingView K 線圖彈窗 (Modal) ==================== -->
+  <div
+    id="chart-modal"
+    class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 md:p-6"
+    onclick="closeChartModal(event)"
+  >
+    <div
+      class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-6xl h-[88vh] flex flex-col overflow-hidden shadow-2xl"
+      onclick="event.stopPropagation()"
+    >
       <!-- 彈窗頂部資訊與切換列 -->
       <div class="flex flex-wrap justify-between items-center gap-3 px-4 py-3 bg-slate-950 border-b border-slate-800">
-        <div class="flex items-center gap-3">
+        <div class="flex flex-wrap items-center gap-2.5">
           <span id="modal-ticker" class="font-mono text-lg font-bold text-sky-400">0700.HK</span>
           <span id="modal-name" class="text-base font-semibold text-white">騰訊控股</span>
-          <span id="modal-metrics" class="hidden sm:inline-block text-xs bg-slate-800 text-slate-300 px-2.5 py-1 rounded-md font-mono"></span>
+          <span id="modal-sector" class="text-xs bg-slate-800 text-slate-300 border border-slate-700 px-2 py-0.5 rounded-md"></span>
+          <span id="modal-metrics" class="hidden md:inline-flex items-center gap-2 text-xs bg-slate-900 text-slate-300 border border-slate-800 px-3 py-1 rounded-lg font-mono"></span>
         </div>
+
         <div class="flex items-center gap-2">
-          <button onclick="navigateStock(-1)" class="bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs px-3 py-1.5 rounded-lg border border-slate-700 transition">
+          <button
+            onclick="navigateStock(-1)"
+            class="bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium px-3 py-1.5 rounded-lg border border-slate-700 transition cursor-pointer"
+            title="鍵盤左方向鍵 ←"
+          >
             ← 上一檔
           </button>
-          <button onclick="navigateStock(1)" class="bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs px-3 py-1.5 rounded-lg border border-slate-700 transition">
+          <button
+            onclick="navigateStock(1)"
+            class="bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium px-3 py-1.5 rounded-lg border border-slate-700 transition cursor-pointer"
+            title="鍵盤右方向鍵 →"
+          >
             下一檔 →
           </button>
-          <a id="modal-tv-link" href="#" target="_blank" class="bg-sky-600/20 hover:bg-sky-600/30 text-sky-400 text-xs px-3 py-1.5 rounded-lg border border-sky-500/30 transition">
+          <a
+            id="modal-tv-link"
+            href="#"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="bg-sky-600/20 hover:bg-sky-600/30 text-sky-400 text-xs font-medium px-3 py-1.5 rounded-lg border border-sky-500/30 transition"
+          >
             完整網頁開啟 ↗
           </a>
-          <button onclick="forceCloseModal()" class="bg-slate-800 hover:bg-red-600/80 text-slate-300 hover:text-white text-sm font-bold px-3 py-1 rounded-lg transition ml-1" title="按 ESC 關閉">
+          <button
+            onclick="forceCloseChartModal()"
+            class="bg-slate-800 hover:bg-red-600/80 text-slate-300 hover:text-white text-sm font-bold px-3 py-1 rounded-lg transition ml-1 cursor-pointer"
+            title="按 ESC 關閉"
+          >
             ✕
           </button>
         </div>
       </div>
+
+      <!-- 行動版數據摘要條 -->
+      <div id="modal-metrics-mobile" class="md:hidden px-4 py-2 bg-slate-900/90 border-b border-slate-800 text-xs font-mono text-slate-300 flex flex-wrap gap-3"></div>
 
       <!-- TradingView 圖表容器 -->
       <div id="tv-widget-container" class="flex-1 w-full bg-slate-950"></div>
     </div>
   </div>
 
+  <!-- ==================== 6. 新增港股通標的彈窗 (Modal) ==================== -->
+  <div
+    id="add-modal"
+    class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+    onclick="closeAddModal(event)"
+  >
+    <div
+      class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-xl overflow-hidden shadow-2xl"
+      onclick="event.stopPropagation()"
+    >
+      <div class="flex justify-between items-center px-5 py-4 bg-slate-950 border-b border-slate-800">
+        <div>
+          <h2 class="text-lg font-bold text-white">新增港股通標的</h2>
+          <p class="text-xs text-slate-400 mt-0.5">加入後可立即於看板排序並檢視 TradingView K 線圖</p>
+        </div>
+        <button
+          onclick="forceCloseAddModal()"
+          class="bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-sm font-bold px-2.5 py-1 rounded-lg transition cursor-pointer"
+        >
+          ✕
+        </button>
+      </div>
+
+      <form id="add-stock-form" onsubmit="handleAddStock(event)" class="p-5 space-y-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label class="block text-xs font-medium text-slate-300 mb-1.5">港股代碼 <span class="text-[#ef4444]">*</span></label>
+            <input
+              type="text"
+              id="input-ticker"
+              required
+              placeholder="例如: 3800.HK 或 3800"
+              class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-sm text-white font-mono focus:outline-none focus:border-sky-500"
+            />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-300 mb-1.5">股票名稱 <span class="text-[#ef4444]">*</span></label>
+            <input
+              type="text"
+              id="input-name"
+              required
+              placeholder="例如: 協鑫科技"
+              class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-sm text-white focus:outline-none focus:border-sky-500"
+            />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label class="block text-xs font-medium text-slate-300 mb-1.5">所屬板塊</label>
+            <select
+              id="input-sector"
+              class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-sm text-white focus:outline-none focus:border-sky-500"
+            >
+              <option value="AI/機械人">AI/機械人</option>
+              <option value="AI/自動駕駛">AI/自動駕駛</option>
+              <option value="半導體">半導體</option>
+              <option value="數據中心/算力">數據中心/算力</option>
+              <option value="科網龍頭">科網龍頭</option>
+              <option value="AI/大模型">AI/大模型</option>
+              <option value="AI眼鏡/光學">AI眼鏡/光學</option>
+              <option value="新能源/其他">新能源/其他</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-300 mb-1.5">現價 (HK$)</label>
+            <input
+              type="number"
+              step="0.01"
+              id="input-price"
+              value="12.50"
+              required
+              class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-sm text-white font-mono focus:outline-none focus:border-sky-500"
+            />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-300 mb-1.5">漲跌幅 (%)</label>
+            <input
+              type="number"
+              step="0.01"
+              id="input-pct"
+              value="6.85"
+              required
+              class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white font-mono focus:outline-none focus:border-sky-500"
+            />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-300 mb-1.5">量比 (RVOL)</label>
+            <input
+              type="number"
+              step="0.01"
+              id="input-rvol"
+              value="3.45"
+              required
+              class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white font-mono focus:outline-none focus:border-sky-500"
+            />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-300 mb-1.5">成交額 (百萬)</label>
+            <input
+              type="number"
+              step="0.1"
+              id="input-turnover"
+              value="420.5"
+              required
+              class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white font-mono focus:outline-none focus:border-sky-500"
+            />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-300 mb-1.5">Mansfield RS</label>
+            <input
+              type="number"
+              step="0.01"
+              id="input-rs"
+              value="9.20"
+              required
+              class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white font-mono focus:outline-none focus:border-sky-500"
+            />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-300 mb-1.5">50MA乖離 (%)</label>
+            <input
+              type="number"
+              step="0.01"
+              id="input-bias"
+              value="7.80"
+              required
+              class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white font-mono focus:outline-none focus:border-sky-500"
+            />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-300 mb-1.5">突破60日高點</label>
+            <input
+              type="number"
+              step="0.01"
+              id="input-high60"
+              value="12.10"
+              required
+              class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white font-mono focus:outline-none focus:border-sky-500"
+            />
+          </div>
+        </div>
+
+        <div class="flex justify-end items-center gap-3 pt-3 border-t border-slate-800">
+          <button
+            type="button"
+            onclick="forceCloseAddModal()"
+            class="bg-slate-800 hover:bg-slate-700 text-slate-300 text-sm font-medium px-4 py-2 rounded-xl transition cursor-pointer"
+          >
+            取消
+          </button>
+          <button
+            type="submit"
+            class="bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium px-5 py-2 rounded-xl transition cursor-pointer"
+          >
+            確認加入看板
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== 7. 訊息提示框 (Toast，取代 alert) ==================== -->
+  <div
+    id="toast"
+    class="fixed bottom-5 right-5 z-[60] hidden items-center gap-2.5 bg-slate-800 border border-slate-700 text-white text-sm px-4 py-3 rounded-xl shadow-2xl transition-all"
+  >
+    <span id="toast-dot" class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+    <span id="toast-msg">訊息提示</span>
+  </div>
+
   <script>
+    // ================= 內建 14 檔熱門港股通 Stage 2 爆發起點示範數據 =================
+    const DEMO_DATA = {
+      updated_at: '2026-11-27 16:25:00 HKT',
+      scanned_count: 568,
+      is_demo: true,
+      stocks: [
+        { ticker: '9880.HK', name: '優必選',       sector: 'AI/機械人',     price: 118.60, pct_change: 11.45, rvol: 4.82, turnover_m: 1842.5, mansfield_rs: 22.84, bias_ma50: 10.65, high_60d: 112.40, ma50: 107.18 },
+        { ticker: '9660.HK', name: '地平線機器人-W', sector: 'AI/自動駕駛',   price: 8.92,   pct_change: 9.85,  rvol: 4.35, turnover_m: 1365.0, mansfield_rs: 19.42, bias_ma50: 9.84,  high_60d: 8.45,   ma50: 8.12 },
+        { ticker: '2533.HK', name: '黑芝麻智能',   sector: 'AI/自動駕駛',   price: 31.40,  pct_change: 12.14, rvol: 4.18, turnover_m: 695.8,  mansfield_rs: 18.76, bias_ma50: 11.35, high_60d: 29.80,  ma50: 28.20 },
+        { ticker: '9698.HK', name: '萬國數據-SW',  sector: '數據中心/算力', price: 34.85,  pct_change: 8.90,  rvol: 3.96, turnover_m: 1124.2, mansfield_rs: 17.55, bias_ma50: 8.91,  high_60d: 33.10,  ma50: 32.00 },
+        { ticker: '0981.HK', name: '中芯國際',     sector: '半導體',       price: 49.70,  pct_change: 7.34,  rvol: 3.74, turnover_m: 7850.4, mansfield_rs: 16.20, bias_ma50: 9.23,  high_60d: 47.90,  ma50: 45.50 },
+        { ticker: '1686.HK', name: '新意網集團',   sector: '數據中心/算力', price: 7.48,   pct_change: 8.25,  rvol: 3.62, turnover_m: 286.4,  mansfield_rs: 15.10, bias_ma50: 7.63,  high_60d: 7.15,   ma50: 6.95 },
+        { ticker: '0020.HK', name: '商湯-W',       sector: 'AI/大模型',     price: 1.94,   pct_change: 10.23, rvol: 3.55, turnover_m: 1590.2, mansfield_rs: 13.85, bias_ma50: 10.23, high_60d: 1.85,   ma50: 1.76 },
+        { ticker: '1347.HK', name: '華虹半導體',   sector: '半導體',       price: 33.20,  pct_change: 6.92,  rvol: 3.41, turnover_m: 1420.8, mansfield_rs: 14.32, bias_ma50: 8.14,  high_60d: 32.05,  ma50: 30.70 },
+        { ticker: '2276.HK', name: '康耐特光學',   sector: 'AI眼鏡/光學',   price: 26.90,  pct_change: 7.60,  rvol: 3.28, turnover_m: 194.6,  mansfield_rs: 15.68, bias_ma50: 8.91,  high_60d: 25.80,  ma50: 24.70 },
+        { ticker: '0697.HK', name: '首程控股',     sector: 'AI/機械人',     price: 1.82,   pct_change: 6.43,  rvol: 3.12, turnover_m: 215.3,  mansfield_rs: 11.40, bias_ma50: 6.43,  high_60d: 1.76,   ma50: 1.71 },
+        { ticker: '1810.HK', name: '小米集團-W',   sector: '科網/智能車',   price: 46.80,  pct_change: 5.88,  rvol: 2.95, turnover_m: 9640.0, mansfield_rs: 14.95, bias_ma50: 7.59,  high_60d: 45.20,  ma50: 43.50 },
+        { ticker: '0522.HK', name: 'ASMPT',        sector: '半導體設備',   price: 88.40,  pct_change: 5.49,  rvol: 2.84, turnover_m: 618.7,  mansfield_rs: 9.82,  bias_ma50: 6.12,  high_60d: 86.10,  ma50: 83.30 },
+        { ticker: '9888.HK', name: '百度集團-SW',  sector: 'AI/自動駕駛',   price: 102.50, pct_change: 5.13,  rvol: 2.71, turnover_m: 2430.6, mansfield_rs: 8.65,  bias_ma50: 5.45,  high_60d: 99.80,  ma50: 97.20 },
+        { ticker: '0700.HK', name: '騰訊控股',     sector: '科網龍頭',     price: 512.00, pct_change: 4.28,  rvol: 2.58, turnover_m: 15820.0, mansfield_rs: 10.45, bias_ma50: 5.79,  high_60d: 504.00, ma50: 484.00 }
+      ]
+    };
+
+    // 板塊快速篩選選項
+    const SECTOR_TABS = [
+      { label: '全部', value: 'ALL' },
+      { label: 'AI/機械人', value: 'AI/機械人' },
+      { label: 'AI/自動駕駛', value: 'AI/自動駕駛' },
+      { label: '半導體', value: '半導體' },
+      { label: '數據中心/算力', value: '數據中心/算力' },
+      { label: '科網', value: '科網' }
+    ];
+
+    // 應用狀態
     let allStocks = [];
     let displayedStocks = [];
+    let scannedCount = 568;
+    let activeSector = 'ALL';
     let currentIndex = -1;
     let currentSort = { key: 'rvol', asc: false };
+    let toastTimer = null;
 
-    async function loadData() {
+    // ================= 初始化與數據載入 =================
+    async function initDashboard() {
+      renderSectorTabs();
+
       try {
         const res = await fetch('data.json?t=' + Date.now());
+        if (!res.ok) throw new Error('data.json not found');
         const data = await res.json();
-        allStocks = data.stocks || [];
-        displayedStocks = [...allStocks];
 
-        document.getElementById('update-time').textContent = '更新時間：' + data.updated_at;
-        document.getElementById('stat-matched').textContent = data.matched_count + ' 檔';
-        document.getElementById('stat-scanned').textContent = data.scanned_count + ' 檔';
+        allStocks = (data.stocks || []).map(s => ({
+          ...s,
+          sector: s.sector || '港股通精選'
+        }));
+        scannedCount = data.scanned_count || 568;
 
-        if (allStocks.length > 0) {
-          const maxRvol = Math.max(...allStocks.map(s => s.rvol));
-          const maxRs = Math.max(...allStocks.map(s => s.mansfield_rs));
-          document.getElementById('stat-max-rvol').textContent = maxRvol.toFixed(2) + 'x';
-          document.getElementById('stat-max-rs').textContent = '+' + maxRs.toFixed(2);
-        } else {
-          document.getElementById('stat-max-rvol').textContent = '-';
-          document.getElementById('stat-max-rs').textContent = '-';
-        }
-
-        renderTable(displayedStocks);
+        document.getElementById('update-time').textContent = '更新時間：' + (data.updated_at || '最新');
+        const badge = document.getElementById('data-source-badge');
+        badge.textContent = '即時掃描數據 (data.json)';
+        badge.className = 'text-xs font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 px-2.5 py-1 rounded-full';
       } catch (err) {
-        document.getElementById('table-body').innerHTML =
-          '<tr><td colspan="10" class="p-8 text-center text-red-400">尚未找到 data.json，請先執行一次 GitHub Actions 工作流。</td></tr>';
+        // 無法取得 data.json 時，自動回退至內建 14 檔港股通示範數據
+        allStocks = DEMO_DATA.stocks.map(s => ({ ...s }));
+        scannedCount = DEMO_DATA.scanned_count;
+
+        document.getElementById('update-time').textContent = '更新時間：' + DEMO_DATA.updated_at;
+        const badge = document.getElementById('data-source-badge');
+        badge.textContent = '示範數據 (港股通精選)';
+        badge.className = 'text-xs font-medium bg-amber-500/15 text-amber-300 border border-amber-500/30 px-2.5 py-1 rounded-full';
+      }
+
+      sortStocksInternal();
+      applyFilters();
+    }
+
+    // ================= 渲染板塊快速篩選標籤 =================
+    function renderSectorTabs() {
+      const container = document.getElementById('sector-filters');
+      container.innerHTML = SECTOR_TABS.map(tab => {
+        const isActive = activeSector === tab.value;
+        const activeClasses = isActive
+          ? 'bg-emerald-600 text-white border-emerald-500 shadow-md shadow-emerald-900/30'
+          : 'bg-slate-900 text-slate-300 border-slate-800 hover:bg-slate-800 hover:text-white';
+        return `
+          <button
+            onclick="selectSector('${tab.value}')"
+            class="text-xs font-medium px-3.5 py-2 rounded-xl border transition cursor-pointer ${activeClasses}"
+          >
+            ${tab.label}
+          </button>
+        `;
+      }).join('');
+    }
+
+    function selectSector(sectorValue) {
+      activeSector = sectorValue;
+      renderSectorTabs();
+      applyFilters();
+    }
+
+    // ================= 搜尋與板塊過濾邏輯 =================
+    function applyFilters() {
+      const inputEl = document.getElementById('search-input');
+      const clearBtn = document.getElementById('clear-search-btn');
+      const query = inputEl.value.trim().toLowerCase();
+
+      clearBtn.classList.toggle('hidden', query.length === 0);
+
+      displayedStocks = allStocks.filter(s => {
+        const matchSector = activeSector === 'ALL' || (s.sector && s.sector.includes(activeSector));
+        const matchQuery = !query ||
+          s.ticker.toLowerCase().includes(query) ||
+          s.name.toLowerCase().includes(query) ||
+          (s.sector && s.sector.toLowerCase().includes(query));
+        return matchSector && matchQuery;
+      });
+
+      updateStats();
+      renderTable(displayedStocks);
+    }
+
+    function clearSearch() {
+      document.getElementById('search-input').value = '';
+      applyFilters();
+    }
+
+    // ================= 更新 4 張摘要統計卡片 =================
+    function updateStats() {
+      document.getElementById('stat-matched').textContent = `${allStocks.length} 檔`;
+      document.getElementById('stat-scanned').textContent = `${scannedCount} 檔`;
+
+      const hintEl = document.getElementById('stat-filtered-hint');
+      if (displayedStocks.length !== allStocks.length) {
+        hintEl.textContent = `(篩選顯示 ${displayedStocks.length} 檔)`;
+        hintEl.classList.remove('hidden');
+      } else {
+        hintEl.classList.add('hidden');
+      }
+
+      const source = displayedStocks.length > 0 ? displayedStocks : allStocks;
+      if (source.length > 0) {
+        const topRvolStock = source.reduce((a, b) => (a.rvol >= b.rvol ? a : b));
+        const topRsStock = source.reduce((a, b) => (a.mansfield_rs >= b.mansfield_rs ? a : b));
+
+        document.getElementById('stat-max-rvol').textContent = `${topRvolStock.rvol.toFixed(2)}x`;
+        document.getElementById('stat-max-rvol-name').textContent = topRvolStock.name;
+
+        const rsPrefix = topRsStock.mansfield_rs >= 0 ? '+' : '';
+        document.getElementById('stat-max-rs').textContent = `${rsPrefix}${topRsStock.mansfield_rs.toFixed(2)}`;
+        document.getElementById('stat-max-rs-name').textContent = topRsStock.name;
+      } else {
+        document.getElementById('stat-max-rvol').textContent = '-';
+        document.getElementById('stat-max-rvol-name').textContent = '';
+        document.getElementById('stat-max-rs').textContent = '-';
+        document.getElementById('stat-max-rs-name').textContent = '';
       }
     }
 
+    // ================= 渲染主數據表格 =================
     function renderTable(list) {
       const tbody = document.getElementById('table-body');
       if (!list.length) {
-        tbody.innerHTML = '<tr><td colspan="10" class="p-8 text-center text-slate-400">今日暫無符合所有嚴格起點條件的港股通標的。</td></tr>';
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="11" class="p-10 text-center text-slate-400">
+              目前篩選條件下無符合的港股通標的，請嘗試切換板塊或清除搜尋條件。
+            </td>
+          </tr>
+        `;
         return;
       }
 
       tbody.innerHTML = list.map((s, idx) => {
-        const pctClass = s.pct_change >= 0 ? 'up' : 'down';
-        const pctPrefix = s.pct_change >= 0 ? '+' : '';
+        const isUp = s.pct_change >= 0;
+        const pctColor = isUp ? 'text-[#10b981]' : 'text-[#ef4444]';
+        const pctPrefix = isUp ? '+' : '';
+        const rsPrefix = s.mansfield_rs >= 0 ? '+' : '';
+
         return `
-          <tr class="hover:bg-slate-800/50 transition">
+          <tr class="hover:bg-slate-800/50 transition-colors">
             <td class="p-3.5 font-mono font-semibold">
-              <button onclick="openChartModal(${idx})" class="text-sky-400 hover:text-sky-300 hover:underline flex items-center gap-1.5 cursor-pointer">
-                <span>${s.ticker}</span>
-                <span class="text-[10px] bg-sky-500/10 text-sky-400 border border-sky-500/30 px-1.5 py-0.5 rounded">K線</span>
+              <button
+                onclick="openChartModal(${idx})"
+                class="text-sky-400 hover:text-sky-300 flex items-center gap-2 cursor-pointer group"
+                title="點擊開啟 ${s.name} TradingView K 線圖"
+              >
+                <span class="group-hover:underline">${escapeHtml(s.ticker)}</span>
+                <span class="text-[10px] font-sans font-medium bg-sky-500/15 text-sky-400 border border-sky-500/30 px-1.5 py-0.5 rounded-md group-hover:bg-sky-500/25 transition">
+                  K線
+                </span>
               </button>
             </td>
-            <td class="p-3.5 font-medium text-white">${s.name}</td>
-            <td class="p-3.5 text-right font-mono">${s.price.toFixed(2)}</td>
-            <td class="p-3.5 text-right font-mono font-semibold ${pctClass}">${pctPrefix}${s.pct_change.toFixed(2)}%</td>
-            <td class="p-3.5 text-right font-mono font-bold text-emerald-400">${s.rvol.toFixed(2)}x</td>
-            <td class="p-3.5 text-right font-mono text-slate-300">${s.turnover_m.toFixed(1)}M</td>
-            <td class="p-3.5 text-right font-mono text-amber-400">+${s.mansfield_rs.toFixed(2)}</td>
-            <td class="p-3.5 text-right font-mono text-slate-300">${s.bias_ma50.toFixed(2)}%</td>
-            <td class="p-3.5 text-right font-mono text-slate-400">${s.high_60d.toFixed(2)}</td>
-            <td class="p-3.5 text-right font-mono text-slate-400">${s.ma50.toFixed(2)}</td>
+            <td class="p-3.5 font-medium text-white">${escapeHtml(s.name)}</td>
+            <td class="p-3.5">
+              <span class="text-xs bg-slate-800/90 text-slate-300 border border-slate-700/80 px-2.5 py-1 rounded-lg">
+                ${escapeHtml(s.sector || '港股通')}
+              </span>
+            </td>
+            <td class="p-3.5 text-right font-mono text-slate-100">${Number(s.price).toFixed(2)}</td>
+            <td class="p-3.5 text-right font-mono font-semibold ${pctColor}">${pctPrefix}${Number(s.pct_change).toFixed(2)}%</td>
+            <td class="p-3.5 text-right font-mono font-bold text-[#10b981]">${Number(s.rvol).toFixed(2)}x</td>
+            <td class="p-3.5 text-right font-mono text-slate-300">${Number(s.turnover_m).toFixed(1)}M</td>
+            <td class="p-3.5 text-right font-mono font-semibold text-amber-400">${rsPrefix}${Number(s.mansfield_rs).toFixed(2)}</td>
+            <td class="p-3.5 text-right font-mono text-slate-300">${Number(s.bias_ma50).toFixed(2)}%</td>
+            <td class="p-3.5 text-right font-mono text-slate-400">${Number(s.high_60d).toFixed(2)}</td>
+            <td class="p-3.5 text-right font-mono text-slate-400">${Number(s.ma50).toFixed(2)}</td>
           </tr>
         `;
       }).join('');
+    }
+
+    // ================= 表頭升降冪排序 =================
+    function sortBy(key) {
+      if (currentSort.key === key) {
+        currentSort.asc = !currentSort.asc;
+      } else {
+        currentSort.key = key;
+        currentSort.asc = false;
+      }
+      sortStocksInternal();
+      updateSortIcons();
+      applyFilters();
+    }
+
+    function sortStocksInternal() {
+      const { key, asc } = currentSort;
+      allStocks.sort((a, b) => {
+        const valA = a[key];
+        const valB = b[key];
+        if (typeof valA === 'string' || typeof valB === 'string') {
+          return asc
+            ? String(valA || '').localeCompare(String(valB || ''), 'zh-Hant')
+            : String(valB || '').localeCompare(String(valA || ''), 'zh-Hant');
+        }
+        return asc ? Number(valA) - Number(valB) : Number(valB) - Number(valA);
+      });
+    }
+
+    function updateSortIcons() {
+      document.querySelectorAll('.sort-icon').forEach(el => {
+        const k = el.getAttribute('data-key');
+        if (k === currentSort.key) {
+          el.textContent = currentSort.asc ? '↑' : '↓';
+          el.className = 'sort-icon text-emerald-400 ml-0.5';
+        } else {
+          el.textContent = '↕';
+          el.className = 'sort-icon text-slate-500 ml-0.5';
+        }
+      });
+    }
+
+    // ================= TradingView 內嵌圖表彈窗 =================
+    function formatTradingViewSymbol(ticker) {
+      // 將 0700.HK -> HKEX:700，9880.HK -> HKEX:9880
+      const numericPart = parseInt(String(ticker).replace(/\.HK$/i, '').replace(/\D/g, ''), 10);
+      return isNaN(numericPart) ? 'HKEX:700' : `HKEX:${numericPart}`;
     }
 
     function openChartModal(index) {
       if (index < 0 || index >= displayedStocks.length) return;
       currentIndex = index;
       const stock = displayedStocks[index];
-      const tvSymbol = 'HKEX:' + parseInt(stock.ticker.replace('.HK', ''), 10);
+      const tvSymbol = formatTradingViewSymbol(stock.ticker);
 
-      // 更新彈窗頂部文字與數據
+      // 更新彈窗頂部資訊
       document.getElementById('modal-ticker').textContent = stock.ticker;
       document.getElementById('modal-name').textContent = stock.name;
-      const pctSign = stock.pct_change >= 0 ? '+' : '';
-      document.getElementById('modal-metrics').textContent =
-        `現價: ${stock.price.toFixed(2)} (${pctSign}${stock.pct_change.toFixed(2)}%) | 量比: ${stock.rvol.toFixed(2)}x | RS: +${stock.mansfield_rs.toFixed(2)}`;
+      document.getElementById('modal-sector').textContent = stock.sector || '港股通';
+
+      const isUp = stock.pct_change >= 0;
+      const pctSign = isUp ? '+' : '';
+      const pctColor = isUp ? 'text-[#10b981]' : 'text-[#ef4444]';
+      const rsSign = stock.mansfield_rs >= 0 ? '+' : '';
+
+      const metricsHtml = `
+        <span>現價 <strong class="text-white">${Number(stock.price).toFixed(2)}</strong></span>
+        <span class="${pctColor} font-semibold">(${pctSign}${Number(stock.pct_change).toFixed(2)}%)</span>
+        <span class="text-slate-600">|</span>
+        <span>量比 <strong class="text-[#10b981]">${Number(stock.rvol).toFixed(2)}x</strong></span>
+        <span class="text-slate-600">|</span>
+        <span>RS <strong class="text-amber-400">${rsSign}${Number(stock.mansfield_rs).toFixed(2)}</strong></span>
+      `;
+      document.getElementById('modal-metrics').innerHTML = metricsHtml;
+      document.getElementById('modal-metrics-mobile').innerHTML = metricsHtml;
       document.getElementById('modal-tv-link').href = `https://www.tradingview.com/chart/?symbol=${tvSymbol}`;
 
-      // 顯示彈窗
+      // 顯示彈窗並鎖定背景捲動
       document.getElementById('chart-modal').classList.remove('hidden');
       document.body.style.overflow = 'hidden';
 
-      // 動態注入 TradingView Advanced Chart Widget (含 50/150/200 MA 與 MACD，綠升紅跌)
+      // 動態注入 TradingView Advanced Chart Widget
       const container = document.getElementById('tv-widget-container');
       container.innerHTML = '';
 
@@ -228,42 +758,31 @@
       script.textContent = JSON.stringify({
         autosize: true,
         symbol: tvSymbol,
-        interval: "D",
-        timezone: "Asia/Hong_Kong",
-        theme: "dark",
-        style: "1",
-        locale: "zh_TW",
+        interval: 'D',
+        timezone: 'Asia/Hong_Kong',
+        theme: 'dark',
+        style: '1',
+        locale: 'zh_TW',
         enable_publishing: false,
         allow_symbol_change: true,
         hide_top_toolbar: false,
         hide_legend: false,
         save_image: false,
         calendar: false,
-        support_host: "https://www.tradingview.com",
+        support_host: 'https://www.tradingview.com',
         overrides: {
-          "mainSeriesProperties.candleStyle.upColor": "#10b981",
-          "mainSeriesProperties.candleStyle.downColor": "#ef4444",
-          "mainSeriesProperties.candleStyle.borderUpColor": "#10b981",
-          "mainSeriesProperties.candleStyle.borderDownColor": "#ef4444",
-          "mainSeriesProperties.candleStyle.wickUpColor": "#10b981",
-          "mainSeriesProperties.candleStyle.wickDownColor": "#ef4444"
+          'mainSeriesProperties.candleStyle.upColor': '#10b981',
+          'mainSeriesProperties.candleStyle.downColor': '#ef4444',
+          'mainSeriesProperties.candleStyle.borderUpColor': '#10b981',
+          'mainSeriesProperties.candleStyle.borderDownColor': '#ef4444',
+          'mainSeriesProperties.candleStyle.wickUpColor': '#10b981',
+          'mainSeriesProperties.candleStyle.wickDownColor': '#ef4444'
         },
         studies: [
-          {
-            id: "MASimple@tv-basicstudies",
-            inputs: { length: 50 }
-          },
-          {
-            id: "MASimple@tv-basicstudies",
-            inputs: { length: 150 }
-          },
-          {
-            id: "MASimple@tv-basicstudies",
-            inputs: { length: 200 }
-          },
-          {
-            id: "MACD@tv-basicstudies"
-          }
+          { id: 'MASimple@tv-basicstudies', inputs: { length: 50 } },
+          { id: 'MASimple@tv-basicstudies', inputs: { length: 150 } },
+          { id: 'MASimple@tv-basicstudies', inputs: { length: 200 } },
+          { id: 'MACD@tv-basicstudies' }
         ]
       });
 
@@ -280,57 +799,180 @@
 
     function closeChartModal(event) {
       if (event.target.id === 'chart-modal') {
-        forceCloseModal();
+        forceCloseChartModal();
       }
     }
 
-    function forceCloseModal() {
+    function forceCloseChartModal() {
       document.getElementById('chart-modal').classList.add('hidden');
       document.getElementById('tv-widget-container').innerHTML = '';
       document.body.style.overflow = '';
     }
 
-    // 支援鍵盤 ESC 關閉彈窗、左右方向鍵切換股票
+    // ================= 手動新增港股通標的彈窗 =================
+    function openAddModal() {
+      document.getElementById('add-modal').classList.remove('hidden');
+      document.body.style.overflow = 'hidden';
+      setTimeout(() => document.getElementById('input-ticker').focus(), 50);
+    }
+
+    function closeAddModal(event) {
+      if (event.target.id === 'add-modal') {
+        forceCloseAddModal();
+      }
+    }
+
+    function forceCloseAddModal() {
+      document.getElementById('add-modal').classList.add('hidden');
+      document.body.style.overflow = '';
+    }
+
+    function normalizeHkTicker(raw) {
+      let cleaned = raw.trim().toUpperCase().replace(/\.HK$/i, '').replace(/\D/g, '');
+      if (!cleaned) return raw.trim().toUpperCase();
+      // 補齊至至少 4 位數（例如 700 -> 0700.HK，00700 -> 0700.HK）
+      if (cleaned.length === 5 && cleaned.startsWith('0')) {
+        cleaned = cleaned.slice(1);
+      } else {
+        cleaned = cleaned.padStart(4, '0');
+      }
+      return `${cleaned}.HK`;
+    }
+
+    function handleAddStock(event) {
+      event.preventDefault();
+      try {
+        const rawTicker = document.getElementById('input-ticker').value;
+        const name = document.getElementById('input-name').value.trim();
+        const sector = document.getElementById('input-sector').value;
+        const price = parseFloat(document.getElementById('input-price').value) || 0;
+        const pct_change = parseFloat(document.getElementById('input-pct').value) || 0;
+        const rvol = parseFloat(document.getElementById('input-rvol').value) || 0;
+        const turnover_m = parseFloat(document.getElementById('input-turnover').value) || 0;
+        const mansfield_rs = parseFloat(document.getElementById('input-rs').value) || 0;
+        const bias_ma50 = parseFloat(document.getElementById('input-bias').value) || 0;
+        const high_60d = parseFloat(document.getElementById('input-high60').value) || price;
+
+        // 依現價與 50MA 乖離自動推算 50 日線參考價
+        const ma50 = Number((price / (1 + bias_ma50 / 100)).toFixed(2));
+        const ticker = normalizeHkTicker(rawTicker);
+
+        const newStock = {
+          ticker,
+          name,
+          sector,
+          price,
+          pct_change,
+          rvol,
+          turnover_m,
+          mansfield_rs,
+          bias_ma50,
+          high_60d,
+          ma50
+        };
+
+        // 若已存在同代碼則更新，否則新增
+        const existingIdx = allStocks.findIndex(s => s.ticker === ticker);
+        if (existingIdx >= 0) {
+          allStocks[existingIdx] = newStock;
+          showToast(`已更新標的：${ticker} ${name}`, 'success');
+        } else {
+          allStocks.unshift(newStock);
+          showToast(`已加入看板：${ticker} ${name}`, 'success');
+        }
+
+        // 重設板塊為「全部」確保使用者立即看到新增項目
+        activeSector = 'ALL';
+        renderSectorTabs();
+        sortStocksInternal();
+        applyFilters();
+
+        document.getElementById('add-stock-form').reset();
+        forceCloseAddModal();
+      } catch (err) {
+        showToast('新增標的失敗，請檢查輸入格式。', 'error');
+      }
+    }
+
+    // ================= 匯出 Excel (SheetJS) =================
+    function exportExcel() {
+      const targetList = displayedStocks.length > 0 ? displayedStocks : allStocks;
+      if (!targetList.length) {
+        showToast('目前無數據可匯出', 'error');
+        return;
+      }
+
+      try {
+        const exportRows = targetList.map(s => ({
+          '代碼': s.ticker,
+          '名稱': s.name,
+          '所屬板塊': s.sector || '',
+          '現價(HK$)': s.price,
+          '漲跌幅(%)': s.pct_change,
+          '量比(RVOL)': s.rvol,
+          '成交額(百萬HK$)': s.turnover_m,
+          'Mansfield_RS': s.mansfield_rs,
+          '50MA乖離(%)': s.bias_ma50,
+          '突破60日高點': s.high_60d,
+          '50日線': s.ma50
+        }));
+
+        const ws = XLSX.utils.json_to_sheet(exportRows);
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, 'Stage2_Breakout');
+        const dateStr = new Date().toISOString().slice(0, 10);
+        XLSX.writeFile(wb, `HK_GGT_Stage2_${dateStr}.xlsx`);
+        showToast(`已匯出 ${exportRows.length} 檔標的至 Excel`, 'success');
+      } catch (err) {
+        showToast('Excel 匯出失敗，請稍後再試。', 'error');
+      }
+    }
+
+    // ================= 輔助工具：Toast 與 XSS 防護 =================
+    function showToast(message, type = 'success') {
+      const toast = document.getElementById('toast');
+      const dot = document.getElementById('toast-dot');
+      const msg = document.getElementById('toast-msg');
+
+      msg.textContent = message;
+      dot.className = type === 'error'
+        ? 'w-2.5 h-2.5 rounded-full bg-[#ef4444]'
+        : 'w-2.5 h-2.5 rounded-full bg-[#10b981]';
+
+      toast.classList.remove('hidden');
+      toast.classList.add('flex');
+
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toast.classList.add('hidden');
+        toast.classList.remove('flex');
+      }, 3000);
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    // ================= 鍵盤快捷鍵支援 =================
     document.addEventListener('keydown', (e) => {
-      const modal = document.getElementById('chart-modal');
-      if (modal.classList.contains('hidden')) return;
-      if (e.key === 'Escape') forceCloseModal();
-      if (e.key === 'ArrowLeft') navigateStock(-1);
-      if (e.key === 'ArrowRight') navigateStock(1);
+      const chartModal = document.getElementById('chart-modal');
+      const addModal = document.getElementById('add-modal');
+
+      if (!chartModal.classList.contains('hidden')) {
+        if (e.key === 'Escape') forceCloseChartModal();
+        if (e.key === 'ArrowLeft') navigateStock(-1);
+        if (e.key === 'ArrowRight') navigateStock(1);
+      } else if (!addModal.classList.contains('hidden')) {
+        if (e.key === 'Escape') forceCloseAddModal();
+      }
     });
 
-    function filterTable() {
-      const q = document.getElementById('search-input').value.trim().toLowerCase();
-      displayedStocks = allStocks.filter(s =>
-        s.ticker.toLowerCase().includes(q) || s.name.toLowerCase().includes(q)
-      );
-      renderTable(displayedStocks);
-    }
-
-    function sortBy(key) {
-      if (currentSort.key === key) {
-        currentSort.asc = !currentSort.asc;
-      } else {
-        currentSort.key = key;
-        currentSort.asc = false;
-      }
-      allStocks.sort((a, b) => {
-        const valA = a[key], valB = b[key];
-        if (typeof valA === 'string') return currentSort.asc ? valA.localeCompare(valB) : valB.localeCompare(valA);
-        return currentSort.asc ? valA - valB : valB - valA;
-      });
-      filterTable();
-    }
-
-    function exportExcel() {
-      if (!allStocks.length) return alert('目前無數據可匯出');
-      const ws = XLSX.utils.json_to_sheet(allStocks);
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, 'Stage2_Breakout');
-      XLSX.writeFile(wb, `HK_GGT_Stage2_${new Date().toISOString().slice(0,10)}.xlsx`);
-    }
-
-    loadData();
+    // 啟動看板
+    window.addEventListener('DOMContentLoaded', initDashboard);
   </script>
 </body>
 </html>
