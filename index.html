@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>港股通 Stage 2 爆發起點監控看板</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js"></script>
+  <style>
+    body { background-color: #0f172a; color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    .up { color: #10b981; }    /* 國際綠升 */
+    .down { color: #ef4444; }  /* 國際紅跌 */
+    th { cursor: pointer; user-select: none; }
+    th:hover { background-color: #1e293b; }
+  </style>
+</head>
+<body class="p-4 md:p-8">
+  <div class="max-w-7xl mx-auto">
+    <!-- 頂部標題與操作列 -->
+    <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6 border-b border-slate-800 pb-5">
+      <div>
+        <h1 class="text-2xl md:text-3xl font-bold text-white tracking-tight">
+          港股通 Stage 2 爆發起點監控
+        </h1>
+        <p class="text-slate-400 text-sm mt-1">
+          濾網：Weinstein Stage 2 (50&gt;150&gt;200MA) + 突破60日高點 + Mansfield RS&gt;0 + 量比≥2.5 + MACD零軸上
+        </p>
+      </div>
+      <div class="flex items-center gap-3">
+        <span id="update-time" class="text-xs bg-slate-800 text-slate-300 px-3 py-1.5 rounded-full border border-slate-700">
+          載入數據中...
+        </span>
+        <button onclick="exportExcel()" class="bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium px-4 py-1.5 rounded-lg transition">
+          匯出 Excel
+        </button>
+      </div>
+    </div>
+
+    <!-- 摘要統計卡片 -->
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+      <div class="bg-slate-900 border border-slate-800 p-4 rounded-xl">
+        <div class="text-slate-400 text-xs">符合條件標的</div>
+        <div id="stat-matched" class="text-2xl font-bold text-emerald-400 mt-1">-</div>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 p-4 rounded-xl">
+        <div class="text-slate-400 text-xs">活躍港股通掃描數</div>
+        <div id="stat-scanned" class="text-2xl font-bold text-white mt-1">-</div>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 p-4 rounded-xl">
+        <div class="text-slate-400 text-xs">最高量比 (RVOL)</div>
+        <div id="stat-max-rvol" class="text-2xl font-bold text-sky-400 mt-1">-</div>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 p-4 rounded-xl">
+        <div class="text-slate-400 text-xs">最強 Mansfield RS</div>
+        <div id="stat-max-rs" class="text-2xl font-bold text-amber-400 mt-1">-</div>
+      </div>
+    </div>
+
+    <!-- 搜尋過濾欄 -->
+    <div class="mb-4 flex justify-between items-center">
+      <input
+        type="text"
+        id="search-input"
+        oninput="filterTable()"
+        placeholder="搜尋代碼或股票名稱 (例如: 9880 或 騰訊)..."
+        class="w-full md:w-80 bg-slate-900 border border-slate-700 rounded-lg px-4 py-2 text-sm text-white focus:outline-none focus:border-emerald-500"
+      />
+      <span class="text-xs text-slate-400 hidden md:inline">點擊表頭可排序 ｜ 點擊代碼開啟 TradingView</span>
+    </div>
+
+    <!-- 數據表格 -->
+    <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-x-auto shadow-xl">
+      <table class="w-full text-left border-collapse text-sm">
+        <thead>
+          <tr class="border-b border-slate-800 text-slate-300 bg-slate-950/60">
+            <th class="p-3.5" onclick="sortBy('ticker')">代碼 ↕</th>
+            <th class="p-3.5" onclick="sortBy('name')">名稱 ↕</th>
+            <th class="p-3.5 text-right" onclick="sortBy('price')">現價 (HK$) ↕</th>
+            <th class="p-3.5 text-right" onclick="sortBy('pct_change')">漲跌幅 ↕</th>
+            <th class="p-3.5 text-right" onclick="sortBy('rvol')">量比 (RVOL) ↕</th>
+            <th class="p-3.5 text-right" onclick="sortBy('turnover_m')">成交額 (百萬) ↕</th>
+            <th class="p-3.5 text-right" onclick="sortBy('mansfield_rs')">Mansfield RS ↕</th>
+            <th class="p-3.5 text-right" onclick="sortBy('bias_ma50')">50MA乖離 ↕</th>
+            <th class="p-3.5 text-right" onclick="sortBy('high_60d')">突破60日高點 ↕</th>
+            <th class="p-3.5 text-right" onclick="sortBy('ma50')">50日線 ↕</th>
+          </tr>
+        </thead>
+        <tbody id="table-body" class="divide-y divide-slate-800/70">
+          <tr><td colspan="10" class="p-8 text-center text-slate-500">正在讀取最新掃描結果...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    let allStocks = [];
+    let currentSort = { key: 'rvol', asc: false };
+
+    async function loadData() {
+      try {
+        const res = await fetch('data.json?t=' + Date.now());
+        const data = await res.json();
+        allStocks = data.stocks || [];
+
+        document.getElementById('update-time').textContent = '更新時間：' + data.updated_at;
+        document.getElementById('stat-matched').textContent = data.matched_count + ' 檔';
+        document.getElementById('stat-scanned').textContent = data.scanned_count + ' 檔';
+
+        if (allStocks.length > 0) {
+          const maxRvol = Math.max(...allStocks.map(s => s.rvol));
+          const maxRs = Math.max(...allStocks.map(s => s.mansfield_rs));
+          document.getElementById('stat-max-rvol').textContent = maxRvol.toFixed(2) + 'x';
+          document.getElementById('stat-max-rs').textContent = '+' + maxRs.toFixed(2);
+        } else {
+          document.getElementById('stat-max-rvol').textContent = '-';
+          document.getElementById('stat-max-rs').textContent = '-';
+        }
+
+        renderTable(allStocks);
+      } catch (err) {
+        document.getElementById('table-body').innerHTML =
+          '<tr><td colspan="10" class="p-8 text-center text-red-400">尚未找到 data.json，請先執行一次 GitHub Actions 工作流。</td></tr>';
+      }
+    }
+
+    function renderTable(list) {
+      const tbody = document.getElementById('table-body');
+      if (!list.length) {
+        tbody.innerHTML = '<tr><td colspan="10" class="p-8 text-center text-slate-400">今日暫無符合所有嚴格起點條件的港股通標的。</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = list.map(s => {
+        const tvSymbol = 'HKEX:' + parseInt(s.ticker.replace('.HK', ''), 10);
+        const pctClass = s.pct_change >= 0 ? 'up' : 'down';
+        const pctPrefix = s.pct_change >= 0 ? '+' : '';
+        return `
+          <tr class="hover:bg-slate-800/50 transition">
+            <td class="p-3.5 font-mono font-semibold">
+              <a href="https://www.tradingview.com/chart/?symbol=${tvSymbol}" target="_blank" class="text-sky-400 hover:underline">
+                ${s.ticker}
+              </a>
+            </td>
+            <td class="p-3.5 font-medium text-white">${s.name}</td>
+            <td class="p-3.5 text-right font-mono">${s.price.toFixed(2)}</td>
+            <td class="p-3.5 text-right font-mono font-semibold ${pctClass}">${pctPrefix}${s.pct_change.toFixed(2)}%</td>
+            <td class="p-3.5 text-right font-mono font-bold text-emerald-400">${s.rvol.toFixed(2)}x</td>
+            <td class="p-3.5 text-right font-mono text-slate-300">${s.turnover_m.toFixed(1)}M</td>
+            <td class="p-3.5 text-right font-mono text-amber-400">+${s.mansfield_rs.toFixed(2)}</td>
+            <td class="p-3.5 text-right font-mono text-slate-300">${s.bias_ma50.toFixed(2)}%</td>
+            <td class="p-3.5 text-right font-mono text-slate-400">${s.high_60d.toFixed(2)}</td>
+            <td class="p-3.5 text-right font-mono text-slate-400">${s.ma50.toFixed(2)}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function filterTable() {
+      const q = document.getElementById('search-input').value.trim().toLowerCase();
+      const filtered = allStocks.filter(s =>
+        s.ticker.toLowerCase().includes(q) || s.name.toLowerCase().includes(q)
+      );
+      renderTable(filtered);
+    }
+
+    function sortBy(key) {
+      if (currentSort.key === key) {
+        currentSort.asc = !currentSort.asc;
+      } else {
+        currentSort.key = key;
+        currentSort.asc = false;
+      }
+      allStocks.sort((a, b) => {
+        const valA = a[key], valB = b[key];
+        if (typeof valA === 'string') return currentSort.asc ? valA.localeCompare(valB) : valB.localeCompare(valA);
+        return currentSort.asc ? valA - valB : valB - valA;
+      });
+      filterTable();
+    }
+
+    function exportExcel() {
+      if (!allStocks.length) return alert('目前無數據可匯出');
+      const ws = XLSX.utils.json_to_sheet(allStocks);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Stage2_Breakout');
+      XLSX.writeFile(wb, `HK_GGT_Stage2_${new Date().toISOString().slice(0,10)}.xlsx`);
+    }
+
+    loadData();
+  </script>
+</body>
+</html>
