@@ -1,0 +1,11 @@
+{
+  "updated_at": "2026-11-28 09:29:25 HKT",
+  "scanned_count": 323,
+  "matched_count": 0,
+  "params": {
+    "rvol_min": 2.5,
+    "max_bias_ma50": 12.0,
+    "breakout_days": 60
+  },
+  "stocks": []
+}
