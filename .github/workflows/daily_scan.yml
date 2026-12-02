@@ -2,8 +2,8 @@ name: Daily HK GGT Stage 2 Breakout Scan
 
 on:
   schedule:
-    # 週一至週五 08:25 UTC = 香港時間 16:25 HKT
-    - cron: '25 8 * * 1-5'
+    # 週一至週五 08:30 UTC = 香港時間 16:30 HKT
+    - cron: '30 8 * * 1-5'
   workflow_dispatch: # 允許在 GitHub 網頁端手動點擊立即執行
 
 permissions:
@@ -20,6 +20,7 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+          cache: 'pip'
 
       - name: Install dependencies
         run: |
@@ -34,5 +35,4 @@ jobs:
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
           git add data.json
-          git diff --staged --quiet || git commit -m "Update Stage 2 breakout scan data"
-          git push
+          git diff --staged --quiet || (git commit -m "Update Stage 2 breakout scan data" && git push)
